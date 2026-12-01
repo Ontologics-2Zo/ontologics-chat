@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hopRings, radialLayout } from '../web/mks2/radial.js';
+import { hopRings, radialLayout, labelSpot, labelWidth } from '../web/mks2/radial.js';
 
 const node = (id, type) => ({ node_id: id, type, display_id: id });
 const edge = (id, source, target) => ({ edge_id: id, source_node_id: source, target_node_id: target });
@@ -56,4 +56,18 @@ test('an unknown centre puts everything on the unreachable ring instead of faili
   assert.equal(positions.size, nodes.length);
   assert.ok([...positions.values()].every(p => p.hop === null && Number.isFinite(p.x)));
   assert.ok(outer > 0);
+});
+
+test('labels around crowded dots never overlap and a label without room is dropped', () => {
+  const boxes = [], placed = [];
+  for (let i = 0; i < 60; i++) {
+    const spot = labelSpot({ x: i * 4, y: 0 }, labelWidth(`ORD-26041-${i}`, 12), 12, 7, boxes);
+    if (spot) { boxes.push(spot.box); placed.push(spot); }
+  }
+  assert.ok(placed.length > 1 && placed.length < 60);
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    assert.ok(!(a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
+  }
+  assert.ok(labelWidth('출하', 12) > labelWidth('ab', 12));
 });

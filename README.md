@@ -14,6 +14,10 @@
 
 *격리 시연 원장 v23의 객체 327 · 관계 696을 생략 없이, 납품 회차 `ORD-26041-01`에서의 연결 단계(1~8)별 고리에 배치한 도식. 굵은 선은 "수율을 적용하면 몇 대 투입하고 어떤 자재가 부족해?"의 질의 근거 경로다. 화면 캡처가 아니라 서버 데이터로 다시 배치했다.*
 
+![홉 거리 탭에서 근거가 단계별로 켜지는 재생](docs/images/overview/radial-hop-replay.gif)
+
+*같은 배치를 앱의 "홉 거리" 탭에서 재생한 화면. 같은 질문의 근거 177개가 납품 회차에서 바깥 고리로 단계별로 켜진다. 이행이 끝난 원장 v23이라 필요 수량은 0이며, 전체 자재 확보 판정은 보류다. 모델 호출 0회, 실제 속도.*
+
 | 항목 | 값 |
 |---|---|
 | T-Box | owl:Class 52 · 관계 74 · SHACL NodeShape 79 · 420 triples |
@@ -53,7 +57,7 @@
 
 탐지율·Recall·품질 점수는 자체 평가 세트(개발자가 만든 모의 오류 128건, 24사례, 블라인드 아닌 루브릭) 기준이다. 더 많은 화면: [LOT 실물 추적](docs/images/overview/07-lot-trace-real-graph.png) · [CQ 근거 경로 전체](docs/images/overview/06-cq-path-real-graph.png) · [답변 근거·버전 줄](docs/images/overview/qa_evidence.png) · [3D 디지털 트윈](docs/images/overview/08-digital-twin-3d.png) · [트러블슈팅 슬라이드](docs/images/overview/04-troubleshooting-owl-rl.png)
 
-> 이 개요의 화면 캡처에는 공개 하드웨어 BOM의 행·부품 이름이 보인다. "실제 BOM은 공개 산출물에 넣지 않는다"는 기준의 예외로, 사용자 승인(DEC-H69)에 따라 `docs/images/overview/`의 캡처에 한해 공개한다. 원본 파일·fixture·평가 원문은 여전히 Git 밖에 둔다.
+> 이 개요의 화면 캡처에는 공개 하드웨어 BOM의 행·부품 이름이 보인다. "실제 BOM은 공개 산출물에 넣지 않는다"는 기준의 예외로, 사용자 승인(DEC-H69, 재생 GIF 2개는 DEC-H73·H75)에 따라 `docs/images/overview/`의 캡처에 한해 공개한다. 원본 파일·fixture·평가 원문은 여전히 Git 밖에 둔다.
 
 ---
 
