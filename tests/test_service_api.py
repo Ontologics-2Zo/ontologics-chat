@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from psycopg import sql
+from rdflib import Graph
 
 from dev.preview_server import FIXTURE_FILES
 from service.contracts import canonical_bytes
@@ -45,6 +46,14 @@ class SyntheticProjectionReader:
     def read_projection(self, projection):
         self.calls += 1
         return deepcopy(projection["graph"])
+
+    tbox = Graph()  # empty schema: no catalog query has its terms
+
+    def resolve_class(self, name):
+        return None
+
+    def resolve_predicate(self, name):
+        return None
 
     reason_calls = 0
 
@@ -222,7 +231,8 @@ class ServiceApiIntegrationTests(unittest.TestCase):
         session = self.client.get("/api/mks2/session")
         self.assertEqual(session.status_code, 200)
         self.assertFalse(session.json()["authenticated"])
-        for path in ("/api/mks2/snapshot", "/api/mks2/ontology", "/api/mks2/events", "/api/mks2/documents", "/api/mks2/reasoning"):
+        for path in ("/api/mks2/snapshot", "/api/mks2/ontology", "/api/mks2/events", "/api/mks2/documents", "/api/mks2/reasoning",
+                     "/api/mks2/sparql/reconcile", "/api/mks2/sparql/query?name=bom_trace"):
             with self.subTest(path=path):
                 self.error(self.client.get(path), 401, "IDENTITY_REQUIRED")
 
@@ -315,6 +325,26 @@ class ServiceApiIntegrationTests(unittest.TestCase):
         with self.db.connect() as conn:
             row = conn.execute("SELECT projection FROM service_snapshots ORDER BY ledger_version DESC LIMIT 1").fetchone()
         self.assertNotIn("reasoning", row["projection"])  # nothing written back
+
+    def test_sparql_reconciles_stored_rdf_and_never_exposes_it(self):
+        self.select()
+        before = self.client.get("/api/mks2/sparql/reconcile").json()
+        self.assertEqual((before["state"], before["code"]), ("NOT_RUN", "PROJECTION_NOT_READY"))
+        self.error(self.client.get("/api/mks2/sparql/query?name=bom_trace"), 409, "PROJECTION_NOT_READY")
+        self.mark_projection_ready()  # stored N-Triples hold one unrelated triple, not the ledger entities
+        report = self.client.get("/api/mks2/sparql/reconcile")
+        self.assertEqual(report.status_code, 200, report.text)
+        body = report.json()
+        checks = {check["key"]: check for check in body["checks"]}
+        entities = len(self.ledger.read(self.identity.login("dev-operator-a").principal)["entities"])
+        self.assertEqual((body["state"], body["ledger_version"]), ("MISMATCH", 1))
+        self.assertEqual((checks["entity_count"]["ledger"], checks["entity_count"]["rdf"], checks["entity_count"]["neo4j"]), (entities, 0, entities))
+        self.assertEqual({item["name"]: item["available"] for item in body["catalog"]}["bom_trace"], False)
+        self.error(self.client.get("/api/mks2/sparql/query?name=bom_trace"), 409, "SPARQL_QUERY_UNAVAILABLE")
+        self.error(self.client.get("/api/mks2/sparql/query?name=neighbors&entity=missing"), 422, "ENTITY_NOT_IN_SNAPSHOT")
+        self.error(self.client.get("/api/mks2/sparql/query?name=DROP%20ALL"), 404, "UNKNOWN_SPARQL_QUERY")
+        for path in ("/api/mks2/snapshot", "/api/mks2/sparql/reconcile"):
+            self.assertNotIn("urn:test:s", self.client.get(path).text)  # stored N-Triples never leave the server
 
     def test_full_ontology_catalog_not_scenario_pruned(self):
         self.select()
@@ -430,6 +460,7 @@ class ServiceApiIntegrationTests(unittest.TestCase):
                   "/mks2/twin2.js": "mks2/twin2.js", "/mks2/twin2.css": "mks2/twin2.css",
                   "/mks2/material_watch.js": "mks2/material_watch.js",
                   "/mks2/reasoning_panel.js": "mks2/reasoning_panel.js",
+                  "/mks2/sparql_panel.js": "mks2/sparql_panel.js",
                   "/mks2/radial.js": "mks2/radial.js", "/mks2/radial.css": "mks2/radial.css",
                   "/mks2/vendor/three/three.module.min.js": "mks2/vendor/three/three.module.min.js",
                   "/mks2/vendor/three/OrbitControls.js": "mks2/vendor/three/OrbitControls.js",

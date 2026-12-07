@@ -174,3 +174,7 @@ OWL RL 검사의 유형 불일치 6건을 T-Box 새 판으로 고쳤다. 실제 
 ## 홉 거리 탭 · DEC-H74
 
 `#radial`("홉 거리", `web/mks2/radial.js`·`radial.css`)은 서버 스냅숏 그래프를 중심 객체에서의 관계 단계별 고리로 펼친다. 객체·관계를 생략하지 않고, 연결 없는 객체는 바깥 점선 고리에 둔다. 답변 근거만 강조하며 좌표는 표현이다. [기록](docs/handoff/SERVICE-RADIAL-HOP-20261127.md)
+
+## SPARQL 대사 · DEC-H76
+
+저장된 버전별 RDF 투영(N-Triples)을 SPARQL로 세어 원장·Neo4j와 대조하고(`service/sparql_checks.py`), 정해 둔 조회만 실행한다. 자유 SPARQL 입력은 받지 않고 객체 ID는 `initBindings`로만 넘긴다. 결과는 프로젝트 그래프의 "SPARQL 대사" 패널에 표시만 하며 READY·수량·답변에 쓰지 않는다. 답변 숫자를 SPARQL로 계산하지 않는다. 재측정은 `dev/measure_sparql.py`(집계만 출력). [기록](docs/handoff/SERVICE-SPARQL-20261207.md)

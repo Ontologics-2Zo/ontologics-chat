@@ -326,7 +326,7 @@ class LedgerReader:
             conn.execute("INSERT INTO opening_imports(company_id,run_id,source_hash,content_hash,ledger_version) VALUES (%s,%s,%s,%s,1)", (company, run, source_hash, content_hash))
         return 1
 
-    def read(self, principal, *, run_id="INITIAL", version=None):
+    def read(self, principal, *, run_id="INITIAL", version=None, include_rdf=False):
         if version is not None and (isinstance(version, bool) or not isinstance(version, int) or version < 1):
             raise ServiceError("INVALID_SNAPSHOT_VERSION", 422)
         with self.db.connect() as conn:
@@ -337,6 +337,9 @@ class LedgerReader:
             current = conn.execute("SELECT version FROM ledger_state WHERE company_id=%s", (principal.company_id,)).fetchone()["version"]
             result = deepcopy(row["payload"])
             result["projection"] = row["projection"]
+            if include_rdf:
+                # Only the SPARQL endpoints ask for the stored N-Triples; views never see it.
+                result["rdf_turtle"] = row["rdf_turtle"]
             events=conn.execute("SELECT " + _EVENT_COLUMNS + " FROM ledger_events WHERE company_id=%s AND ledger_version<=%s ORDER BY ledger_version DESC LIMIT 100", (principal.company_id,row["ledger_version"])).fetchall()
             result["events"]=[ledger_event_view(event, principal.company_id) for event in events]
             result["event_count"]=conn.execute("SELECT count(*) AS n FROM ledger_events WHERE company_id=%s AND ledger_version<=%s", (principal.company_id,row["ledger_version"])).fetchone()["n"]

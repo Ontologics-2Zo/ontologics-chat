@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 import re
+import threading
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
@@ -26,6 +27,7 @@ from service.identity import IdentityService, csrf_for_token
 from service.ledger import LedgerReader
 from service.ontology import OntologyCatalog
 from service.projections import ProjectionError
+from service.sparql_checks import SnapshotSparql, SparqlError
 from service.views import answer_query, ontology_view, snapshot_view
 from service.agent_api import mount_agent_api
 
@@ -373,6 +375,57 @@ def create_app(db, *, private_root: str, origin="http://127.0.0.1:8870", dev_mod
             try:reasoning_cache[key]=projector.reason(payload,version,actor.company_id,key[1])
             except Exception:reasoning_cache[key]={"state":"ERROR","code":"REASONING_FAILED","blocks_ready":False}
         return {**reasoning_cache[key],**base,"source":"on_demand"}
+
+    # SPARQL over the stored RDF projection: reconciliation with the ledger and
+    # Neo4j, and a fixed query catalog. Read-only; never re-projects or writes.
+    sparql_graphs={};sparql_lock=threading.Lock()
+    def sparql_snapshot(actor):
+        payload=ledger.read(actor,include_rdf=True)
+        meta=payload["metadata"];projection=payload.get("projection") or {}
+        base={"ledger_version":meta["server_ledger_version"],"ontology_version":projection.get("ontology_version"),
+              "identity_revision":actor.identity_revision,"company_id":actor.company_id}
+        rdf=payload.pop("rdf_turtle",None)
+        if projection.get("state")!="READY" or not isinstance(rdf,str) or not rdf:
+            return payload,None,{**base,"state":"NOT_RUN","code":"PROJECTION_NOT_READY"}
+        if projector is None:
+            return payload,None,{**base,"state":"NOT_RUN","code":"PROJECTOR_NOT_CONFIGURED"}
+        key=(actor.company_id,meta.get("run_id") or "INITIAL",base["ledger_version"],projection.get("payload_sha256"),projection.get("ontology_version"))
+        with sparql_lock:
+            loaded=sparql_graphs.get(key)
+        if loaded is None:
+            try:loaded=SnapshotSparql(rdf,projector.tbox)
+            except SparqlError as error:
+                return payload,None,{**base,"state":"ERROR","code":error.code}
+            with sparql_lock:
+                if len(sparql_graphs)>=4:sparql_graphs.pop(next(iter(sparql_graphs)))
+                sparql_graphs[key]=loaded
+        return payload,loaded,base
+
+    @app.get("/api/mks2/sparql/reconcile")
+    def get_sparql_reconcile(request:Request):
+        """Count the stored RDF with SPARQL and compare it with the ledger and Neo4j of the same version."""
+        actor=principal(request);payload,loaded,base=sparql_snapshot(actor)
+        if loaded is None:return base
+        try:
+            neo,neo_error=projector.read_projection(payload["projection"]),None
+        except ProjectionError as error:
+            neo,neo_error=None,error.args[0] if error.args else "NEO4J_READ_FAILED"
+        try:report=loaded.reconcile(payload,neo,neo_error,projector.resolve_class,projector.resolve_predicate)
+        except SparqlError as error:
+            return {**base,"state":"ERROR","code":error.code}
+        return {**report,**base,"catalog":loaded.catalog()}
+
+    @app.get("/api/mks2/sparql/query")
+    def get_sparql_query(request:Request,name:str,entity:str|None=None):
+        """Run one query from the fixed catalog; an entity id is bound, never pasted into the query."""
+        actor=principal(request);_,loaded,base=sparql_snapshot(actor)
+        if loaded is None:
+            raise ServiceError(base["code"],409 if base["code"]=="PROJECTION_NOT_READY" else 503)
+        try:result=loaded.run_named(name,entity)
+        except SparqlError as error:
+            status={"UNKNOWN_SPARQL_QUERY":404,"ENTITY_NOT_IN_SNAPSHOT":422,"SPARQL_QUERY_UNAVAILABLE":409}.get(error.code,500)
+            raise ServiceError(error.code,status) from None
+        return {**result,**base}
 
     @app.post("/api/mks2/query")
     def query(request:Request,body:Query):
