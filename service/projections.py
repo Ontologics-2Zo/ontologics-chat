@@ -83,6 +83,14 @@ class OntologyProjector:
         matches = [term for term in terms if _local(term) == value]
         return matches[0] if len(matches) == 1 else None
 
+    def resolve_class(self, name: str) -> URIRef | None:
+        """T-Box class for a ledger entity type, with the same adapters the projection uses."""
+        return self._resolve(name, self.classes, self.aliases["type_aliases"])
+
+    def resolve_predicate(self, name: str) -> URIRef | None:
+        """T-Box property for a ledger relationship predicate, with the same adapters the projection uses."""
+        return self._resolve(name, self.predicates, self.aliases["predicate_aliases"])
+
     def _attribute_path(self, name: str) -> URIRef | None:
         reserved = self.aliases["reserved_attribute_mapping"].get("attributes." + name)
         if reserved:

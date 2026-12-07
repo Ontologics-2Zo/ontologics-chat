@@ -149,3 +149,36 @@
 .mks-reasoning li button.bad { color:var(--bad, #b91c1c); }
 .mks-reasoning li span { color:var(--fg3, #64748b); font-size:11px; }
 .mks-reasoning small { display:block; margin-top:6px; color:var(--fg3, #64748b); font-size:10.5px; }
+
+/* 논리 검사 + SPARQL 대사: 왼쪽 아래에 위아래로 쌓는다 */
+.mks-check-stack { position:absolute; left:14px; bottom:76px; z-index:3; display:flex; flex-direction:column; gap:6px; align-items:flex-start;
+  max-width:min(560px, calc(100% - 28px)); max-height:calc(100% - 120px); overflow:auto; }
+.mks-check-stack .mks-reasoning { position:static; max-width:min(440px, 100%); }
+.mks-sparql { max-width:100%; border:1px solid var(--line, #d7dee8); border-radius:8px; background:var(--surface, #fff); color:var(--fg, #0f172a);
+  font-size:12px; box-shadow:0 2px 8px rgba(15,23,42,.08); }
+.mks-sparql summary { display:flex; align-items:center; gap:8px; padding:5px 9px; cursor:pointer; list-style:none; }
+.mks-sparql summary::-webkit-details-marker { display:none; }
+.mks-sparql > summary::after { content:'▸'; margin-left:auto; color:var(--fg3, #64748b); }
+.mks-sparql[open] > summary::after { content:'▾'; }
+.mks-sparql-body { padding:4px 10px 8px; max-height:360px; overflow:auto; border-top:1px solid var(--line2, #e7ecf2); }
+.mks-sparql-meta, .mks-sparql-note, .mks-sparql-picked { margin:4px 0; color:var(--fg3, #64748b); font-size:11px; }
+.mks-sparql table { width:100%; border-collapse:collapse; margin:4px 0; font-size:11.5px; }
+.mks-sparql th { text-align:left; font-weight:600; color:var(--fg3, #64748b); border-bottom:1px solid var(--line2, #e7ecf2); padding:3px 6px 3px 0; }
+.mks-sparql td { padding:3px 6px 3px 0; border-bottom:1px solid var(--line2, #eef2f6); vertical-align:top; }
+.mks-sparql td.num { font-variant-numeric:tabular-nums; }
+.mks-sparql td.ok { color:var(--ok, #15803d); font-weight:700; }
+.mks-sparql td.bad, .mks-sparql tr.bad td:first-child { color:var(--bad, #b91c1c); font-weight:700; }
+.mks-sparql code { font-family:var(--mono, monospace); font-size:11px; }
+.mks-sparql td button.entity { border:0; background:none; padding:0; font:inherit; font-family:var(--mono, monospace); color:var(--accent, #2563eb);
+  cursor:pointer; text-decoration:underline dotted; text-align:left; word-break:break-all; }
+.mks-sparql h4 { margin:10px 0 2px; font-size:12px; }
+.mks-sparql-queries { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0; }
+.mks-sparql-queries button { border:1px solid var(--line, #d7dee8); border-radius:6px; background:var(--raised, #f8fafc); padding:3px 7px; font:inherit; font-size:11px; cursor:pointer; }
+.mks-sparql-queries button[aria-pressed="true"] { border-color:var(--accent, #2563eb); color:var(--accent, #2563eb); font-weight:700; }
+.mks-sparql-queries button:disabled { opacity:.45; cursor:not-allowed; }
+.mks-sparql-mismatch { margin:4px 0; padding-left:16px; color:var(--bad, #b91c1c); font-size:11px; }
+.mks-sparql-empty { margin:6px 0; color:var(--fg3, #64748b); }
+.mks-sparql-text summary { padding:3px 0; font-size:11px; color:var(--fg3, #64748b); }
+.mks-sparql-text pre { margin:2px 0 4px; padding:6px 8px; max-height:180px; overflow:auto; background:var(--raised, #f8fafc); border-radius:6px;
+  font-family:var(--mono, monospace); font-size:10.5px; white-space:pre-wrap; word-break:break-all; }
+.mks-sparql small { display:block; margin-top:6px; color:var(--fg3, #64748b); font-size:10.5px; }

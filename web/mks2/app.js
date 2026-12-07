@@ -4,6 +4,7 @@ import { mountLaneGraph } from './lanegraph.js';
 import { renderQueryAnswer, updateAiSummary } from './query.js';
 import { mountTwin as mountTwin2 } from './twin2.js';
 import { mountReasoningPanel } from './reasoning_panel.js';
+import { mountSparqlPanel } from './sparql_panel.js';
 import { mountRadial } from './radial.js';
 
 // UI state is ephemeral. Identity, quantities, versions and answers come from the server.
@@ -26,6 +27,7 @@ let contextId, twinContextId, noticeTimer, generation = 0, replayGeneration = 0,
 let requests = new AbortController();
 let polling = false, latestVersion = null;
 let reasoning = null;   // { key, report } for the current company and ledger version
+let sparql = null;      // { key, report }: SPARQL reconciliation of the same version
 let agentMode = 'disabled';
 const refreshButton = button('최신 원장 조회', refreshSnapshot);
 refreshButton.id = 'refresh-ledger'; refreshButton.hidden = true;
@@ -677,19 +679,25 @@ function mountCurrentGraph() {
   controls.prepend(switcher);
   if (!schemaMode) showReasoning(graph);
 }
-// 논리 검사 (SHACL + OWL RL) for the shown ledger version; read-only, fetched once per version.
+// 논리 검사 (SHACL + OWL RL) and SPARQL 대사 for the shown ledger version; read-only, fetched once per version.
 async function showReasoning(target) {
   const meta = snapshot?.meta || {}, key = `${meta.company_id}|${meta.ledger_version}`;
-  let report = reasoning?.key === key ? reasoning.report : null;
-  if (!report) {
-    try { report = await api('/api/mks2/reasoning'); } catch (error) { if (error.name === 'AbortError') return; report = { state: 'ERROR' }; }
-    if (report.ledger_version != null && report.ledger_version !== meta.ledger_version) return;
-    reasoning = { key, report };
-  }
+  const cached = (store, path) => store?.key === key ? store.report
+    : api(path).catch(error => { if (error.name === 'AbortError') throw error; return { state: 'ERROR', code: error.message }; });
+  let report, sparqlReport;
+  try { [report, sparqlReport] = await Promise.all([cached(reasoning, '/api/mks2/reasoning'), cached(sparql, '/api/mks2/sparql/reconcile')]); }
+  catch { return; }
+  const sameVersion = value => value.ledger_version == null || value.ledger_version === meta.ledger_version;
+  if (!sameVersion(report) || !sameVersion(sparqlReport)) return;
+  reasoning = { key, report }; sparql = { key, report: sparqlReport };
   if (target !== graph || schemaMode) return;
   const canvas = $('network-stage').firstElementChild;
-  if (!canvas || canvas.querySelector('.mks-reasoning')) return;
-  mountReasoningPanel(canvas, report, { shaclState: meta.projection_state, labelFor, onFocus: id => graph?.focus(id) });
+  if (!canvas || canvas.querySelector('.mks-check-stack')) return;
+  const stack = element('div', 'mks-check-stack');
+  canvas.append(stack);
+  mountReasoningPanel(stack, report, { shaclState: meta.projection_state, labelFor, onFocus: id => graph?.focus(id) });
+  mountSparqlPanel(stack, sparqlReport, { api, selected: () => contextId, labelFor, onFocus: id => graph?.focus(id),
+    isCurrent: () => target === graph && !schemaMode && snapshot?.meta?.ledger_version === meta.ledger_version });
 }
 function invalidateView() {
   for (const panel of Object.values(panels)) { settleAnswer(panel, true); clearAgentWaiting(panel); }
