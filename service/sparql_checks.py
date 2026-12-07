@@ -18,10 +18,13 @@ projection READY rule, or feeds answer quantities.
 from __future__ import annotations
 
 from collections import Counter
+from functools import lru_cache
 from time import perf_counter
 from typing import Any, Callable
 
 from rdflib import OWL, RDF, RDFS, Graph, Literal, URIRef
+from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.sparql import Query
 
 PROJECTION_NS = "urn:ontologics:projection:"
 ROW_LIMIT = 50
@@ -42,13 +45,14 @@ def _prefixes(schema_ns: str | None) -> str:
 
 # Reconciliation queries. They count what the projection wrote; the ledger and
 # Neo4j sides are counted separately in Python from their own data.
+# Untyped entities and statements without a predicate come back as the unbound
+# group of the OPTIONAL counts (one pass each instead of a grouped count plus a
+# separate FILTER NOT EXISTS count; see SERVICE-SPARQL-OPTIMIZATION-20261207.md).
 RECONCILE_QUERIES = {
     "entity_ids": "SELECT ?entity ?id WHERE { ?entity proj:sourceEntityId ?id }",
-    "entity_classes": "SELECT ?class (COUNT(?entity) AS ?n) WHERE { ?entity proj:sourceEntityId ?id ; a ?class } GROUP BY ?class",
-    "untyped_entities": "SELECT (COUNT(?entity) AS ?n) WHERE { ?entity proj:sourceEntityId ?id FILTER NOT EXISTS { ?entity a ?class } }",
+    "entity_classes": "SELECT ?class (COUNT(?entity) AS ?n) WHERE { ?entity proj:sourceEntityId ?id OPTIONAL { ?entity a ?class } } GROUP BY ?class",
     "statements": "SELECT (COUNT(?statement) AS ?n) WHERE { ?statement a rdf:Statement }",
-    "statement_predicates": "SELECT ?predicate (COUNT(?statement) AS ?n) WHERE { ?statement a rdf:Statement ; rdf:predicate ?predicate } GROUP BY ?predicate",
-    "unmapped_statements": "SELECT (COUNT(?statement) AS ?n) WHERE { ?statement a rdf:Statement FILTER NOT EXISTS { ?statement rdf:predicate ?p } }",
+    "statement_predicates": "SELECT ?predicate (COUNT(?statement) AS ?n) WHERE { ?statement a rdf:Statement OPTIONAL { ?statement rdf:predicate ?predicate } } GROUP BY ?predicate",
     "dangling_statements": ("SELECT (COUNT(?statement) AS ?n) WHERE { ?statement a rdf:Statement ; rdf:subject ?s ; rdf:object ?o "
                             "FILTER (NOT EXISTS { ?s proj:sourceEntityId ?a } || NOT EXISTS { ?o proj:sourceEntityId ?b }) }"),
     "unasserted_statements": ("SELECT (COUNT(?statement) AS ?n) WHERE { ?statement a rdf:Statement ; rdf:subject ?s ; rdf:predicate ?p ; rdf:object ?o "
@@ -62,24 +66,26 @@ NAMED_QUERIES: dict[str, dict[str, Any]] = {
         "label": "선택 객체의 직접 관계",
         "note": "선택한 객체에서 나가고 들어오는 관계를 술어와 함께 보여 줍니다.",
         "needs_entity": True, "terms": [],
+        # The id lookup of the other end sits inside each branch so it joins the
+        # few edges of the focus, not every projected entity.
         "text": """SELECT ?direction ?predicate ?other WHERE {
   ?focus proj:sourceEntityId ?id .
-  { ?focus ?predicate ?other . BIND("out" AS ?direction) }
+  { ?focus ?predicate ?other . ?other proj:sourceEntityId ?otherId . BIND("out" AS ?direction) }
   UNION
-  { ?other ?predicate ?focus . BIND("in" AS ?direction) }
-  ?other proj:sourceEntityId ?otherId .
+  { ?other ?predicate ?focus . ?other proj:sourceEntityId ?otherId . BIND("in" AS ?direction) }
 } ORDER BY ?direction ?predicate ?otherId""",
     },
     "class_path": {
         "label": "선택 객체의 클래스 계층",
         "note": "선언 클래스에서 rdfs:subClassOf*로 올라간 상위 클래스입니다. 단계 1이 선언 클래스입니다.",
         "needs_entity": True, "terms": [],
+        # The paths sit in a nested group: in one flat pattern rdflib orders the
+        # unbound `?class rdfs:subClassOf* ?mid` first and walks every node.
         "text": """SELECT ?ancestor (COUNT(DISTINCT ?mid) AS ?step) WHERE {
   ?focus proj:sourceEntityId ?id ; a ?class .
-  ?class rdfs:subClassOf* ?mid .
-  ?mid rdfs:subClassOf* ?ancestor .
+  { ?class rdfs:subClassOf* ?mid . ?mid rdfs:subClassOf* ?ancestor }
   FILTER (isIRI(?mid) && isIRI(?ancestor))
-} GROUP BY ?ancestor ORDER BY ?step""",
+} GROUP BY ?ancestor ORDER BY ?step ?ancestor""",
     },
     "bom_trace": {
         "label": "BOM 라인 → 원문 행 · 적용 연결",
@@ -113,6 +119,12 @@ NAMED_QUERIES: dict[str, dict[str, Any]] = {
 }
 
 
+@lru_cache(maxsize=64)
+def _prepared(text: str) -> Query:
+    """Parse and translate a catalog query once per prefix set; only fixed texts reach here."""
+    return prepareQuery(text)
+
+
 class SparqlError(Exception):
     def __init__(self, code: str):
         super().__init__(code)
@@ -135,7 +147,7 @@ class SnapshotSparql:
         self.graph = graph
         self.schema_ns, self.available = self._catalog_terms(tbox)
         self.prefix = _prefixes(self.schema_ns)
-        rows = graph.query(self.prefix + RECONCILE_QUERIES["entity_ids"])
+        rows = graph.query(_prepared(self.prefix + RECONCILE_QUERIES["entity_ids"]))
         self.uri_to_id = {row.entity: str(row.id) for row in rows}
         self.ids = set(self.uri_to_id.values())
         self.load_ms = round((perf_counter() - started) * 1000)
@@ -159,7 +171,7 @@ class SnapshotSparql:
 
     def _query(self, text: str, bindings: dict | None = None):
         try:
-            return list(self.graph.query(self.prefix + text, initBindings=bindings or {}))
+            return list(self.graph.query(_prepared(self.prefix + text), initBindings=bindings or {}))
         except Exception:
             raise SparqlError("SPARQL_EXECUTION_FAILED") from None
 
@@ -167,7 +179,7 @@ class SnapshotSparql:
         return int(self._query(RECONCILE_QUERIES[name])[0][0])
 
     def _grouped(self, name: str) -> Counter:
-        return Counter({_local(row[0]): int(row[1]) for row in self._query(RECONCILE_QUERIES[name])})
+        return Counter({UNMAPPED if row[0] is None else _local(row[0]): int(row[1]) for row in self._query(RECONCILE_QUERIES[name])})
 
     def catalog(self) -> list[dict]:
         return [{"name": key, "label": spec["label"], "note": spec["note"], "needs_entity": spec["needs_entity"],
@@ -195,7 +207,7 @@ class SnapshotSparql:
             bindings = {"id": Literal(entity_id)}
         started = perf_counter()
         try:
-            result = self.graph.query(self.prefix + spec["text"], initBindings=bindings or {})
+            result = self.graph.query(_prepared(self.prefix + spec["text"]), initBindings=bindings or {})
             columns = [str(var) for var in result.vars]
             rows = []
             for index, row in enumerate(result):
@@ -219,13 +231,7 @@ class SnapshotSparql:
         ledger_predicates = Counter(_local(term) if (term := resolve_predicate(rel.get("predicate", ""))) else UNMAPPED for rel in relationships)
 
         rdf_classes = self._grouped("entity_classes")
-        untyped = self._count("untyped_entities")
-        if untyped:
-            rdf_classes[UNMAPPED] = untyped
         rdf_predicates = self._grouped("statement_predicates")
-        unmapped_statements = self._count("unmapped_statements")
-        if unmapped_statements:
-            rdf_predicates[UNMAPPED] = unmapped_statements
         statements = self._count("statements")
         dangling = self._count("dangling_statements")
         unasserted = self._count("unasserted_statements")

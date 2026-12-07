@@ -117,6 +117,20 @@ class SparqlCheckTests(unittest.TestCase):
         self.assertIn({"term": "SourceRow", "ledger": 3, "rdf": 2, "neo4j": 3}, checks["class_counts"]["mismatches"])
         self.assertIn({"term": "lineHasApplication", "ledger": 1, "rdf": 1, "neo4j": 0}, checks["predicate_counts"]["mismatches"])
 
+    def test_untyped_entity_and_statement_without_predicate_are_counted_as_unmapped(self):
+        data, projection = self.project()
+        lines = projection["rdf_turtle"].splitlines()
+        row_uri = next(line.split()[0] for line in lines if "sourceEntityId" in line and '"row2"' in line)
+        statement = next(line.split()[0] for line in lines if line.split()[1].endswith("#predicate>") and "lineHasApplication" in line)
+        broken = [line for line in lines if not (line.startswith(row_uri) and "#type>" in line.split()[1])
+                  and not (line.startswith(statement + " ") and line.split()[1].endswith("#predicate>"))]
+        report = self.reconcile(self.sparql("\n".join(broken) + "\n"), data, deepcopy(projection["graph"]))
+        checks = {check["key"]: check for check in report["checks"]}
+        self.assertIn({"term": "(미매핑)", "ledger": 0, "rdf": 1, "neo4j": 0}, checks["class_counts"]["mismatches"])
+        self.assertIn({"term": "SourceRow", "ledger": 3, "rdf": 2, "neo4j": 3}, checks["class_counts"]["mismatches"])
+        self.assertIn({"term": "(미매핑)", "ledger": 0, "rdf": 1, "neo4j": 0}, checks["predicate_counts"]["mismatches"])
+        self.assertEqual(checks["relationship_count"]["rdf"], 8)
+
     def test_named_queries_return_ids_terms_and_counts_only(self):
         data, projection = self.project()
         sparql = self.sparql(projection["rdf_turtle"])
