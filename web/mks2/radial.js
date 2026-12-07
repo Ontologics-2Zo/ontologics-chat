@@ -102,6 +102,31 @@ export function radialLayout(nodes, edges, centerId, { gap = 120, spacing = 15 }
   return { positions, rings, unreachable, radius, outer: lost.length ? outer : null };
 }
 
+/** Upper estimate of a bold label's width: wide scripts use a full em, others about 0.66em. */
+export function labelWidth(text, size) {
+  return [...String(text)].reduce((sum, ch) => sum + (ch.codePointAt(0) > 0x2e7f ? 1 : .66), 0) * size;
+}
+
+/**
+ * First spot around a dot whose box touches none of the placed boxes, trying
+ * above, below, right and left at growing distances; null when none is free.
+ */
+export function labelSpot(p, width, size, dot, boxes) {
+  for (const step of [0, 1.1, 2.2, 3.3]) {
+    const d = dot + size * (.35 + step);
+    for (const spot of [
+      { x: p.x, y: p.y - d, anchor: 'middle' }, { x: p.x, y: p.y + d + size * .8, anchor: 'middle' },
+      { x: p.x + d, y: p.y + size * .35, anchor: 'start' }, { x: p.x - d, y: p.y + size * .35, anchor: 'end' },
+      { x: p.x + dot, y: p.y - d, anchor: 'start' }, { x: p.x - dot, y: p.y - d, anchor: 'end' },
+      { x: p.x + dot, y: p.y + d + size * .8, anchor: 'start' }, { x: p.x - dot, y: p.y + d + size * .8, anchor: 'end' }]) {
+      const left = spot.anchor === 'middle' ? spot.x - width / 2 : spot.anchor === 'start' ? spot.x : spot.x - width;
+      const box = { left, right: left + width, top: spot.y - size * 1.05, bottom: spot.y + size * .35 };
+      if (!boxes.some(b => box.left < b.right && b.left < box.right && box.top < b.bottom && b.top < box.bottom)) return { ...spot, box };
+    }
+  }
+  return null;
+}
+
 function svg(tag, attrs = {}, text) {
   const node = document.createElementNS(NS, tag);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
@@ -148,7 +173,7 @@ export function mountRadial(container, { snapshot, onSelect = () => {} } = {}) {
   root.append(head, canvas, legend, note);
   container.replaceChildren(root);
 
-  let layout, elements;
+  let layout, elements, unit = 1, shownLabels = [], ringSpots = [];
   function build() {
     layout = radialLayout(nodes, edges, centerId);
     const { positions, rings, radius, outer } = layout;
@@ -156,15 +181,20 @@ export function mountRadial(container, { snapshot, onSelect = () => {} } = {}) {
     for (let h = 1; h < rings.length; h++) ringLayer.append(svg('circle', { r: radius[h], class: 'mks-radial-ring' }));
     if (outer) ringLayer.append(svg('circle', { r: outer, class: 'mks-radial-ring mks-radial-ring-lost' }));
     const ringLabels = svg('g', { class: 'mks-radial-ring-labels' });
+    ringSpots = [];
+    const ringLabel = (r, text) => {
+      const p = { x: r * Math.cos(-Math.PI * .72), y: r * Math.sin(-Math.PI * .72) };
+      ringSpots.push({ ...p, text });
+      ringLabels.append(svg('text', { ...p, 'text-anchor': 'end' }, text));
+    };
     rings.forEach((ring, h) => {
       if (!h) return;
       const counts = new Map();
       for (const id of ring) counts.set(typeOf(byId.get(id)), (counts.get(typeOf(byId.get(id))) || 0) + 1);
       const [top, count] = [...counts].sort((a, b) => b[1] - a[1])[0];
-      const a = -Math.PI * .72, r = radius[h];
-      ringLabels.append(svg('text', { x: r * Math.cos(a), y: r * Math.sin(a), 'text-anchor': 'end' }, `${h}단계 · ${ring.length} · ${KIND_KO[top] || top} ${count}`));
+      ringLabel(radius[h], `${h}단계 · ${ring.length} · ${KIND_KO[top] || top} ${count}`);
     });
-    if (outer) ringLabels.append(svg('text', { x: outer * Math.cos(-Math.PI * .72), y: outer * Math.sin(-Math.PI * .72), 'text-anchor': 'end' }, `연결 없음 · ${layout.unreachable.length}`));
+    if (outer) ringLabel(outer, `연결 없음 · ${layout.unreachable.length}`);
     const layers = { edgeDim: svg('g', { class: 'mks-radial-dim' }), edge: svg('g'), nodeDim: svg('g', { class: 'mks-radial-dim' }), node: svg('g'), label: svg('g', { class: 'mks-radial-labels' }) };
     const edgeItems = [];
     for (const edge of edges) {
@@ -184,7 +214,7 @@ export function mountRadial(container, { snapshot, onSelect = () => {} } = {}) {
       g.append(svg('circle', { class: `mks-radial-dot${id === centerId ? ' mks-radial-dot-center' : ''}` }));
       g.addEventListener('click', event => { event.stopPropagation(); if (!dragged) select(id); });
       g.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(id); } });
-      const label = svg('text', { x: p.x, y: p.y, dy: id === centerId ? '-1.4em' : '-0.9em', 'text-anchor': 'middle', class: id === centerId ? 'mks-radial-label mks-radial-label-center' : 'mks-radial-label' }, labelOf(node));
+      const label = svg('text', { x: p.x, y: p.y, 'text-anchor': 'middle', class: id === centerId ? 'mks-radial-label mks-radial-label-center' : 'mks-radial-label' }, labelOf(node));
       nodeItems.push({ id, g, label, layer: null, key: KEY_TYPES.has(type) });
     }
     const extent = (outer || radius[radius.length - 1] || 200) + 90;
@@ -219,11 +249,31 @@ export function mountRadial(container, { snapshot, onSelect = () => {} } = {}) {
     for (const id of shownNodes) { const kind = typeOf(byId.get(id)); perKind.set(kind, (perKind.get(kind) || 0) + 1); }
     const labels = nodeItems.filter(item => item.id === centerId || item.id === selected
       || (shownNodes.has(item.id) && (item.key || perKind.get(typeOf(byId.get(item.id))) <= 3)) || (!focus && item.key));
+    shownLabels = labels;
     layers.label.replaceChildren(...labels.map(item => item.label));
+    placeLabels();
     canvas.classList.toggle('mks-radial-focus', focus);
     recenter.disabled = !selected || selected === centerId;
     backToRound.disabled = centerId === roundId;
     clear.disabled = !evidenceNodes.size;
+  }
+
+  // Labels move to the nearest free spot around their dot; one that fits nowhere is
+  // hidden until zooming makes room (its object, title and aria-label stay).
+  function placeLabels() {
+    const u = unit;
+    // Ring captions are fixed, so object labels keep off them too.
+    const boxes = ringSpots.map(({ x, y, text }) => ({ left: x - labelWidth(text, 12 * u), right: x, top: y - 12.6 * u, bottom: y + 4.2 * u }));
+    const rank = item => item.id === centerId ? 0 : item.id === selected ? 1 : item.key ? 2 : 3;
+    for (const item of [...shownLabels].sort((a, b) => rank(a) - rank(b))) {
+      const p = layout.positions.get(item.id), size = (item.id === centerId ? 16 : 12) * u;
+      const dot = (item.id === centerId ? 12 : 7) * u;
+      const spot = labelSpot(p, labelWidth(labelOf(byId.get(item.id)), size), size, dot, boxes);
+      if (!spot) { item.label.setAttribute('visibility', 'hidden'); continue; }
+      boxes.push(spot.box);
+      item.label.setAttribute('visibility', 'visible');
+      item.label.setAttribute('x', spot.x); item.label.setAttribute('y', spot.y); item.label.setAttribute('text-anchor', spot.anchor);
+    }
   }
 
   function setView(next) {
@@ -235,7 +285,9 @@ export function mountRadial(container, { snapshot, onSelect = () => {} } = {}) {
   // Labels and dots keep their on-screen size at any zoom: --u is graph units per screen pixel.
   function scaleUnits() {
     const rect = canvas.getBoundingClientRect?.() || {}, scale = Math.min(rect.width / view.width, rect.height / view.height);
-    canvas.style?.setProperty('--u', String(scale > 0 && Number.isFinite(scale) ? 1 / scale : 1));
+    const next = scale > 0 && Number.isFinite(scale) ? 1 / scale : 1, changed = next !== unit;
+    unit = next; canvas.style?.setProperty('--u', String(unit));
+    if (changed && elements) placeLabels();
   }
   function setCenter(id) {
     if (!byId.has(id) || destroyed) return;
